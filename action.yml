@@ -868,7 +868,7 @@ runs:
         echo "::notice::telemetry: DO_NOT_TRACK honored, no event sent"
 
     - name: Upload feedback-targets artifact
-      if: always() && hashFiles('/tmp/dc-feedback-targets.json') != ''
+      if: always()
       uses: actions/upload-artifact@v4
       with:
         name: feedback-targets
@@ -1009,3 +1009,5 @@ runs:
             -X POST -F "body=@/tmp/dc-comment.md"
           echo "::notice::Posted quick scan comment"
         fi
+
+# VAL-01 dogfood: phase-04 telemetry wiring validation marker
