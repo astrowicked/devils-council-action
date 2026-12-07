@@ -18,7 +18,7 @@ inputs:
     required: false
     default: 'both'
   provider:
-    description: 'LLM provider: auto (detect from credentials), anthropic, or bedrock. github-models was retired by GitHub on 2026-07-30 and now fails.'
+    description: 'LLM provider: auto (detect from credentials), anthropic, bedrock, or cloudflare (free tier). github-models was retired by GitHub on 2026-07-30 and now fails.'
     required: false
     default: 'auto'
   model:
@@ -41,6 +41,18 @@ inputs:
     description: 'AWS region for Bedrock (default: us-east-1)'
     required: false
     default: 'us-east-1'
+  cloudflare-account-id:
+    description: 'Cloudflare account ID (free tier: Cloudflare Workers AI, 10,000 Neurons/day free)'
+    required: false
+    default: ''
+  cloudflare-api-token:
+    description: 'Cloudflare API token with Workers AI Read permission (free tier)'
+    required: false
+    default: ''
+  cloudflare-model:
+    description: 'Workers AI model for the free tier'
+    required: false
+    default: '@cf/openai/gpt-oss-120b'
   github-token:
     description: 'GitHub token for posting PR comments (defaults to github.token). Needs pull-requests: write for inline reviews.'
     required: false
@@ -83,7 +95,7 @@ outputs:
     description: 'Path to the HTML report (if python3 available)'
     value: ${{ steps.review.outputs.report_path }}
   provider:
-    description: 'Provider that was used: anthropic, bedrock, or github-models'
+    description: 'Provider that was used: anthropic, bedrock, or cloudflare'
     value: ${{ steps.detect-provider.outputs.provider }}
 
 runs:
@@ -96,11 +108,19 @@ runs:
         INPUT_PROVIDER: ${{ inputs.provider }}
         INPUT_ANTHROPIC_KEY: ${{ inputs.anthropic-api-key }}
         INPUT_AWS_KEY: ${{ inputs.aws-access-key-id }}
+        INPUT_CF_ACCOUNT: ${{ inputs.cloudflare-account-id }}
+        INPUT_CF_TOKEN: ${{ inputs.cloudflare-api-token }}
       run: |
-        if [ "$INPUT_PROVIDER" = "github-models" ] || { [ "$INPUT_PROVIDER" = "auto" ] && [ -z "$INPUT_ANTHROPIC_KEY" ] && [ -z "$INPUT_AWS_KEY" ]; }; then
+        HAVE_CF=false
+        if [ -n "$INPUT_CF_ACCOUNT" ] && [ -n "$INPUT_CF_TOKEN" ]; then HAVE_CF=true; fi
+        if [ "$INPUT_PROVIDER" = "cloudflare" ] && [ "$HAVE_CF" != true ]; then
+          echo "::error::provider: cloudflare needs both cloudflare-account-id and cloudflare-api-token."
+          exit 1
+        fi
+        if [ "$INPUT_PROVIDER" = "github-models" ] || { [ "$INPUT_PROVIDER" = "auto" ] && [ -z "$INPUT_ANTHROPIC_KEY" ] && [ -z "$INPUT_AWS_KEY" ] && [ "$HAVE_CF" != true ]; }; then
           # GitHub Models was retired on 2026-07-30; its endpoints now answer 200 "OK" to any request.
-          echo "::error::No usable provider. The zero-config free tier used GitHub Models, which GitHub retired on 2026-07-30."
-          echo "::error::Set anthropic-api-key (or AWS credentials with provider: bedrock). See https://github.com/astrowicked/devils-council-action#setup"
+          echo "::error::No usable provider. The old zero-config free tier used GitHub Models, which GitHub retired on 2026-07-30."
+          echo "::error::Free option: set cloudflare-account-id + cloudflare-api-token (Workers AI). Or set anthropic-api-key / AWS credentials. See https://github.com/astrowicked/devils-council-action#setup"
           exit 1
         fi
         if [ "$INPUT_PROVIDER" != "auto" ]; then
@@ -109,10 +129,13 @@ runs:
           echo "provider=anthropic" >> "$GITHUB_OUTPUT"
         elif [ -n "$INPUT_AWS_KEY" ]; then
           echo "provider=bedrock" >> "$GITHUB_OUTPUT"
+        else
+          echo "provider=cloudflare" >> "$GITHUB_OUTPUT"
+          echo "::notice::Using the free tier: Cloudflare Workers AI (2 personas)"
         fi
 
     - name: Install OpenCode + devils-council plugin
-      if: steps.detect-provider.outputs.provider != 'github-models'
+      if: steps.detect-provider.outputs.provider != 'cloudflare'
       shell: bash
       env:
         INPUT_PROVIDER: ${{ inputs.provider }}
@@ -231,7 +254,7 @@ runs:
 
     - name: Run council review
       id: review
-      if: steps.artifact.outputs.target != '' && steps.detect-provider.outputs.provider != 'github-models'
+      if: steps.artifact.outputs.target != '' && steps.detect-provider.outputs.provider != 'cloudflare'
       shell: bash
       env:
         ANTHROPIC_API_KEY: ${{ inputs.anthropic-api-key }}
@@ -291,18 +314,20 @@ runs:
           echo "verdict=PASS" >> "$GITHUB_OUTPUT"
         fi
 
-    - name: Run free-tier review (GitHub Models)
+    - name: Run free-tier review (Cloudflare Workers AI)
       id: free-review
-      if: steps.artifact.outputs.target != '' && steps.detect-provider.outputs.provider == 'github-models'
+      if: steps.artifact.outputs.target != '' && steps.detect-provider.outputs.provider == 'cloudflare'
       shell: bash
       env:
-        GH_TOKEN: ${{ inputs.github-token }}
+        CF_ACCOUNT_ID: ${{ inputs.cloudflare-account-id }}
+        CF_API_TOKEN: ${{ inputs.cloudflare-api-token }}
+        CF_MODEL: ${{ inputs.cloudflare-model }}
         TARGET: ${{ steps.artifact.outputs.target }}
         TYPE: ${{ steps.artifact.outputs.type }}
       run: |
         set -euo pipefail
 
-        echo "::group::Devils Council Quick Scan (GitHub Models free tier)"
+        echo "::group::Devils Council Quick Scan (Cloudflare Workers AI free tier)"
 
         # Create run directory
         RUN_DIR=".council/$(date -u +%Y%m%dT%H%M%SZ)-quick-scan"
@@ -311,6 +336,7 @@ runs:
 
         ARTIFACT=$(cat "$TARGET")
 
+        DONE=0
         # Download persona prompts
         for PERSONA in staff-engineer sre; do
           PROMPT_URL="https://raw.githubusercontent.com/astrowicked/devils-council/main/agents/${PERSONA}.md"
@@ -321,12 +347,12 @@ runs:
           echo "Running ${PERSONA}..."
 
           RESPONSE=$(curl -s -w "\n%{http_code}" -X POST \
-            "https://models.inference.ai.azure.com/chat/completions" \
-            -H "Authorization: Bearer $GH_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/ai/v1/chat/completions" \
+            -H "Authorization: Bearer $CF_API_TOKEN" \
             -H "Content-Type: application/json" \
             --data @- <<PAYLOAD
         {
-          "model": "gpt-4.1-mini",
+          "model": $(printf '%s' "$CF_MODEL" | python3 -c "import json,sys; print(json.dumps(sys.stdin.read()))"),
           "messages": [
             {"role": "system", "content": $(echo "$SYSTEM_PROMPT" | python3 -c "import json,sys; print(json.dumps(sys.stdin.read()))")},
             {"role": "user", "content": $(echo "$ARTIFACT" | python3 -c "import json,sys; print(json.dumps(sys.stdin.read()))")}
@@ -340,22 +366,23 @@ runs:
           BODY=$(echo "$RESPONSE" | sed '$d')
 
           if [ "$HTTP_CODE" = "401" ] || [ "$HTTP_CODE" = "403" ]; then
-            echo "::error::GitHub Models returned $HTTP_CODE. Add 'permissions: models: read' to your workflow."
-            echo "::error::See: https://github.com/astrowicked/devils-council-action#zero-config-free-tier"
-            echo "blocker_count=0" >> "$GITHUB_OUTPUT"
-            echo "major_count=0" >> "$GITHUB_OUTPUT"
-            echo "verdict=PASS" >> "$GITHUB_OUTPUT"
+            # Fail closed: a bad credential must not read as a passing review.
+            echo "::error::Cloudflare Workers AI returned $HTTP_CODE. Check cloudflare-api-token (needs Workers AI Read) and cloudflare-account-id."
+            echo "::error::See: https://github.com/astrowicked/devils-council-action#setup"
             echo "free_tier_failed=true" >> "$GITHUB_OUTPUT"
-            exit 0
+            exit 1
           fi
 
           if [ "$HTTP_CODE" != "200" ]; then
-            echo "::warning::GitHub Models returned $HTTP_CODE for ${PERSONA}. Skipping."
+            echo "::warning::Cloudflare Workers AI returned $HTTP_CODE for ${PERSONA}. Skipping."
             continue
           fi
 
           # Extract content from response
-          CONTENT=$(echo "$BODY" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d['choices'][0]['message']['content'])")
+          if ! CONTENT=$(echo "$BODY" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d['choices'][0]['message']['content'])" 2>/dev/null); then
+            echo "::warning::Unexpected (non chat-completion) response for ${PERSONA}. Skipping."
+            continue
+          fi
 
           # Write scorecard — handle various model output formats
           # Model may return: raw YAML frontmatter, ```yaml fenced block, or plain text
@@ -370,7 +397,15 @@ runs:
           fi
 
           echo "  ✓ ${PERSONA} complete"
+          DONE=$((DONE + 1))
         done
+
+        # Fail closed: zero scorecards must not become verdict=PASS.
+        if [ "$DONE" -eq 0 ]; then
+          echo "::error::No persona produced a review (every model call failed). Not reporting PASS."
+          echo "free_tier_failed=true" >> "$GITHUB_OUTPUT"
+          exit 1
+        fi
 
         # Count findings
         BLOCKERS=0
@@ -583,6 +618,7 @@ runs:
       if: always()
       shell: bash
       env:
+        CF_MODEL_INPUT: ${{ inputs.cloudflare-model }}
         SYNTHESIS: ${{ steps.review.outputs.synthesis_path }}
         FREE_RUN_DIR: ${{ steps.free-review.outputs.run_dir }}
         FREE_TIER_FAILED: ${{ steps.free-review.outputs.free_tier_failed }}
@@ -624,9 +660,9 @@ runs:
           EFFECTIVE_RUN_DIR="$FREE_RUN_DIR"
         fi
 
-        # Resolve effective model: free-tier always uses gpt-4.1-mini.
-        if [ "$PROVIDER" = "github-models" ]; then
-          EFFECTIVE_MODEL="gpt-4.1-mini"
+        # Resolve effective model: free tier uses the cloudflare-model input.
+        if [ "$PROVIDER" = "cloudflare" ]; then
+          EFFECTIVE_MODEL="${CF_MODEL_INPUT:-@cf/openai/gpt-oss-120b}"
         else
           EFFECTIVE_MODEL="$MODEL"
         fi
@@ -938,7 +974,7 @@ runs:
     - name: Post free-tier PR summary comment
       if: |
         github.event_name == 'pull_request' &&
-        steps.detect-provider.outputs.provider == 'github-models' &&
+        steps.detect-provider.outputs.provider == 'cloudflare' &&
         steps.free-review.outputs.free_tier_failed != 'true'
       shell: bash
       env:
@@ -995,7 +1031,7 @@ runs:
           done
 
           echo "---"
-          echo "⚡ **Quick scan** (2 of 4 personas · GitHub Models free tier) · [Full review →](https://github.com/astrowicked/devils-council-action#premium-review) requires \`ANTHROPIC_API_KEY\` for all 4 personas + Security/FinOps bench"
+          echo "⚡ **Quick scan** (2 of 4 personas · Cloudflare Workers AI free tier) · [Full review →](https://github.com/astrowicked/devils-council-action#premium-review) requires \`ANTHROPIC_API_KEY\` for all 4 personas + Security/FinOps bench"
           echo ""
           echo "*Reviewed by [Devils Council](https://github.com/astrowicked/devils-council) · [⭐ Star](https://github.com/astrowicked/devils-council) · [Was this useful?](https://github.com/astrowicked/devils-council/discussions/new?category=general&title=Feedback:+Quick+Scan)*"
         } > /tmp/dc-comment.md
