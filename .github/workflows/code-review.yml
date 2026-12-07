@@ -2,9 +2,8 @@ name: Self Code Review (VAL-01 dogfood)
 
 # Phase 4 VAL-01: this workflow runs the council on devils-council-action's
 # own PRs and emits a real telemetry event to the production dc-telemetry
-# collector. Uses the zero-config free-tier (GitHub Models) — no Anthropic
-# API key needed for the validation. The telemetry-prep step handles
-# free-tier (github-models provider) and premium paths identically.
+# collector. Needs the ANTHROPIC_API_KEY repo secret: the GitHub Models free
+# tier was retired on 2026-07-30, and with no key the action fails fast.
 
 on:
   pull_request:
@@ -13,7 +12,6 @@ on:
 permissions:
   contents: read
   pull-requests: write
-  models: read          # Free-tier (GitHub Models) needs this scope.
 
 jobs:
   council:
@@ -23,6 +21,7 @@ jobs:
 
       - uses: ./
         with:
+          anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
           telemetry: true
           # telemetry-endpoint omitted — uses default
           # https://dc-telemetry.pub.andyjwoodard.net/v1/events

@@ -18,7 +18,7 @@ inputs:
     required: false
     default: 'both'
   provider:
-    description: 'LLM provider: auto (detect from credentials), anthropic, bedrock, or github-models'
+    description: 'LLM provider: auto (detect from credentials), anthropic, or bedrock. github-models was retired by GitHub on 2026-07-30 and now fails.'
     required: false
     default: 'auto'
   model:
@@ -97,15 +97,18 @@ runs:
         INPUT_ANTHROPIC_KEY: ${{ inputs.anthropic-api-key }}
         INPUT_AWS_KEY: ${{ inputs.aws-access-key-id }}
       run: |
+        if [ "$INPUT_PROVIDER" = "github-models" ] || { [ "$INPUT_PROVIDER" = "auto" ] && [ -z "$INPUT_ANTHROPIC_KEY" ] && [ -z "$INPUT_AWS_KEY" ]; }; then
+          # GitHub Models was retired on 2026-07-30; its endpoints now answer 200 "OK" to any request.
+          echo "::error::No usable provider. The zero-config free tier used GitHub Models, which GitHub retired on 2026-07-30."
+          echo "::error::Set anthropic-api-key (or AWS credentials with provider: bedrock). See https://github.com/astrowicked/devils-council-action#setup"
+          exit 1
+        fi
         if [ "$INPUT_PROVIDER" != "auto" ]; then
           echo "provider=$INPUT_PROVIDER" >> "$GITHUB_OUTPUT"
         elif [ -n "$INPUT_ANTHROPIC_KEY" ]; then
           echo "provider=anthropic" >> "$GITHUB_OUTPUT"
         elif [ -n "$INPUT_AWS_KEY" ]; then
           echo "provider=bedrock" >> "$GITHUB_OUTPUT"
-        else
-          echo "provider=github-models" >> "$GITHUB_OUTPUT"
-          echo "::notice::No API key provided — using GitHub Models free tier (2 personas, gpt-4.1-mini)"
         fi
 
     - name: Install OpenCode + devils-council plugin
@@ -318,12 +321,12 @@ runs:
           echo "Running ${PERSONA}..."
 
           RESPONSE=$(curl -s -w "\n%{http_code}" -X POST \
-            "https://models.github.ai/inference/chat/completions" \
+            "https://models.inference.ai.azure.com/chat/completions" \
             -H "Authorization: Bearer $GH_TOKEN" \
             -H "Content-Type: application/json" \
             --data @- <<PAYLOAD
         {
-          "model": "openai/gpt-4.1-mini",
+          "model": "gpt-4.1-mini",
           "messages": [
             {"role": "system", "content": $(echo "$SYSTEM_PROMPT" | python3 -c "import json,sys; print(json.dumps(sys.stdin.read()))")},
             {"role": "user", "content": $(echo "$ARTIFACT" | python3 -c "import json,sys; print(json.dumps(sys.stdin.read()))")}
