@@ -4,25 +4,9 @@
 
 Posts review findings as inline PR comments on the exact lines that need attention. Catches architectural gaps, security issues, over-engineering, and missing operational details automatically on every PR.
 
-## Zero-Config Free Tier (no API key needed)
+## Setup
 
-```yaml
-name: Code Review
-on: [pull_request]
-
-jobs:
-  council-review:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pull-requests: write
-      models: read          # Enables GitHub Models free tier
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astrowicked/devils-council-action@v2
-```
-
-**That's it.** No API key, no secrets, no signup. The action uses GitHub Models (`gpt-4.1-mini`) via your workflow's built-in token. You get a quick scan from 2 personas (Staff Engineer + SRE) on every PR.
+You need an API key. The zero-config free tier ran on GitHub Models, which GitHub retired on 2026-07-30, so a run with no key now fails with a clear error instead of posting an empty review.
 
 ---
 
