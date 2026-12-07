@@ -131,7 +131,7 @@ runs:
         if [ "$INPUT_PROVIDER" = "bedrock" ]; then
           cat > .opencode/opencode.json <<EOF
         {
-          "plugin": ["devils-council-opencode@latest"],
+          "plugin": ["devils-council-opencode@1.9.0"],
           "provider": {
             "amazon-bedrock": {
               "model": "$INPUT_MODEL",
@@ -143,7 +143,7 @@ runs:
         else
           cat > .opencode/opencode.json <<EOF
         {
-          "plugin": ["devils-council-opencode@latest"],
+          "plugin": ["devils-council-opencode@1.9.0"],
           "provider": {
             "anthropic": {
               "model": "$INPUT_MODEL"
@@ -296,6 +296,9 @@ runs:
         GH_TOKEN: ${{ inputs.github-token }}
         TARGET: ${{ steps.artifact.outputs.target }}
         TYPE: ${{ steps.artifact.outputs.type }}
+        # Persona prompts are fetched from a pinned devils-council commit (v1.9.0), never a branch.
+        # Bump together with the devils-council-opencode version above.
+        DC_PERSONA_REF: df1a9018617ee7eeaa44c8f28483851c659dcfc3
       run: |
         set -euo pipefail
 
@@ -310,8 +313,8 @@ runs:
 
         # Download persona prompts
         for PERSONA in staff-engineer sre; do
-          PROMPT_URL="https://raw.githubusercontent.com/astrowicked/devils-council/main/agents/${PERSONA}.md"
-          RAW=$(curl -sL "$PROMPT_URL")
+          PROMPT_URL="https://raw.githubusercontent.com/astrowicked/devils-council/${DC_PERSONA_REF}/agents/${PERSONA}.md"
+          RAW=$(curl -fsSL "$PROMPT_URL")
           # Extract body after YAML frontmatter (skip content between first and second ---)
           SYSTEM_PROMPT=$(echo "$RAW" | awk '/^---$/{n++; next} n>=2{print}')
 
