@@ -6,7 +6,18 @@ Posts review findings as inline PR comments on the exact lines that need attenti
 
 ## Setup
 
-You need an API key. The zero-config free tier ran on GitHub Models, which GitHub retired on 2026-07-30, so a run with no key now fails with a clear error instead of posting an empty review.
+You need credentials. The old zero-config free tier ran on GitHub Models, which GitHub retired on 2026-07-30, so a run with nothing set now fails with a clear error instead of posting an empty review.
+
+### Free tier (Cloudflare Workers AI)
+
+```yaml
+      - uses: astrowicked/devils-council-action@v2
+        with:
+          cloudflare-account-id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          cloudflare-api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+```
+
+A free Cloudflare account gets 10,000 Neurons/day of Workers AI, which covers a quick scan (2 personas, `@cf/openai/gpt-oss-120b`) on most PRs. Create an API token with the **Workers AI Read** permission. We picked Cloudflare because its docs say Workers AI doesn't train on your inputs or keep them, which matters when you're sending private diffs. Override the model with `cloudflare-model`.
 
 ---
 
