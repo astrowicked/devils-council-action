@@ -318,12 +318,12 @@ runs:
           echo "Running ${PERSONA}..."
 
           RESPONSE=$(curl -s -w "\n%{http_code}" -X POST \
-            "https://models.inference.ai.azure.com/chat/completions" \
+            "https://models.github.ai/inference/chat/completions" \
             -H "Authorization: Bearer $GH_TOKEN" \
             -H "Content-Type: application/json" \
             --data @- <<PAYLOAD
         {
-          "model": "gpt-4.1-mini",
+          "model": "openai/gpt-4.1-mini",
           "messages": [
             {"role": "system", "content": $(echo "$SYSTEM_PROMPT" | python3 -c "import json,sys; print(json.dumps(sys.stdin.read()))")},
             {"role": "user", "content": $(echo "$ARTIFACT" | python3 -c "import json,sys; print(json.dumps(sys.stdin.read()))")}
